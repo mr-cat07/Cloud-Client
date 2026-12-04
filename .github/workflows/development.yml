@@ -71,6 +71,17 @@ jobs:
           fi
           echo "CPATH=$paths${CPATH:+:$CPATH}" >> "$GITHUB_ENV"
 
+      # Auto-fix: `sharesBackground` is an iOS 26 SDK property that the Xcode 16.4
+      # SDK on this runner doesn't declare. Set it through KVC, guarded at runtime.
+      - name: Patch iOS 26-only API (UIBarButtonItem.sharesBackground)
+        run: |
+          grep -rl 'sharesBackground' Natives --include='*.m' \
+            --exclude-dir=external --exclude-dir=build | while IFS= read -r f; do
+            perl -pi -e 's/([A-Za-z_][\w.]*)\.sharesBackground\s*=\s*(YES|NO)\s*;/if ([$1 respondsToSelector:NSSelectorFromString(\@"setSharesBackground:")]) { [$1 setValue:\@($2) forKey:\@"sharesBackground"]; }/g' "$f"
+            echo "Patched $f"
+            grep -n 'sharesBackground' "$f"
+          done
+
       - name: Set up JDK 8
         uses: actions/setup-java@v5
         with:
