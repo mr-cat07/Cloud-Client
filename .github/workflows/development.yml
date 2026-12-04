@@ -85,8 +85,9 @@ jobs:
       # Auto-fix: _UISolariumEnabled is a private UIKit symbol that only exists in
       # the iOS 26 SDK, so linking against the iOS 18.5 SDK fails. Define the
       # symbol ourselves; the shim forwards to UIKit's real one at runtime when it
-      # exists (iOS 26) and returns false otherwise. The asm label keeps the
-      # symbol name exact, whatever return type the source declares.
+      # exists (iOS 26) and returns false otherwise. On Darwin an asm label is the
+      # literal Mach-O symbol name (so it needs both underscores), and it keeps the
+      # symbol exact whatever return type the source declares.
       - name: Add shim for private _UISolariumEnabled (link error on iOS 18 SDK)
         run: |
           f=Natives/LauncherNavigationController.m
@@ -95,7 +96,7 @@ jobs:
           cat >> "$f" <<'SHIM'
 
           #include <dlfcn.h>
-          _Bool CloudsSolariumShim(void) __asm__("_UISolariumEnabled");
+          _Bool CloudsSolariumShim(void) __asm__("__UISolariumEnabled");
           _Bool CloudsSolariumShim(void) {
               static _Bool (*real)(void);
               static _Bool resolved;
