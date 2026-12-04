@@ -82,22 +82,32 @@ jobs:
             grep -n 'sharesBackground' "$f"
           done
 
-      # Auto-fix: _UISolariumEnabled() is a private UIKit symbol that only exists in
-      # the iOS 26 SDK, so linking against the iOS 18.5 SDK fails. Resolve it at
-      # runtime with dlsym (returns false when the symbol is absent).
-      - name: Patch private _UISolariumEnabled (link error on iOS 18 SDK)
+      # Auto-fix: _UISolariumEnabled is a private UIKit symbol that only exists in
+      # the iOS 26 SDK, so linking against the iOS 18.5 SDK fails. Define the
+      # symbol ourselves; the shim forwards to UIKit's real one at runtime when it
+      # exists (iOS 26) and returns false otherwise. The asm label keeps the
+      # symbol name exact, whatever return type the source declares.
+      - name: Add shim for private _UISolariumEnabled (link error on iOS 18 SDK)
         run: |
-          grep -rl '_UISolariumEnabled' Natives --include='*.m' \
-            --exclude-dir=external --exclude-dir=build | while IFS= read -r f; do
-            perl -pi -e 's/\b_UISolariumEnabled\s*\(\s*\)/_UISolariumEnabledSafe()/g unless /^\s*(?:extern\s+|OBJC_EXTERN\s+)?(?:bool|BOOL|_Bool)\s+_UISolariumEnabled\s*\([^)]*\)\s*;/' "$f"
-            {
-              echo '#include <dlfcn.h>'
-              echo 'static inline _Bool _UISolariumEnabledSafe(void) { _Bool (*fn)(void) = (_Bool (*)(void))dlsym(RTLD_DEFAULT, "_UISolariumEnabled"); return fn ? fn() : 0; }'
-              cat "$f"
-            } > "$f.tmp" && mv "$f.tmp" "$f"
-            echo "Patched $f"
-            grep -n 'Solarium' "$f"
-          done
+          f=Natives/LauncherNavigationController.m
+          [ -f "$f" ] || f="$(grep -rl '_UISolariumEnabled' Natives --include='*.m' --exclude-dir=external --exclude-dir=build | head -n 1)"
+          [ -n "$f" ] || { echo "::error::No file references _UISolariumEnabled"; exit 1; }
+          cat >> "$f" <<'SHIM'
+
+          #include <dlfcn.h>
+          _Bool CloudsSolariumShim(void) __asm__("_UISolariumEnabled");
+          _Bool CloudsSolariumShim(void) {
+              static _Bool (*real)(void);
+              static _Bool resolved;
+              if (!resolved) {
+                  real = (_Bool (*)(void))dlsym(RTLD_NEXT, "_UISolariumEnabled");
+                  resolved = 1;
+              }
+              return real ? real() : 0;
+          }
+          SHIM
+          echo "Added shim to $f"
+          tail -n 14 "$f"
 
       - name: Set up JDK 8
         uses: actions/setup-java@v5
